@@ -1,0 +1,9 @@
+Always create/edit files with file tools. Never output full files in chat. Never ask me to create or edit files by hand.
+
+After writing code, run it (PowerShell only, Windows 11), read errors, and fix until it passes. Do not stop at the first error.
+
+Plain JavaScript, ESM modules, Node 20+. Only dependencies: express, cors. Tests use the built-in node:test. No native/compiled npm packages.
+
+Small files (<250 lines), one responsibility each. Handle errors with try/catch and clear log messages.
+
+At the start of every task, read SPEC.md and PROGRESS.md. At the end, update PROGRESS.md and give me a 5-line summary: files created, tests passed, what I must do next.
