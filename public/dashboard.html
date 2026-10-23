@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SceneGuard</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+  main{max-width:960px;margin:0 auto;padding:16px}
+  h1{font-size:22px} h2{font-size:16px;margin:0 0 8px}
+  section{background:#1b1b1b;border-radius:8px;padding:12px 16px;margin-bottom:16px}
+  label{display:block;margin:8px 0 2px;font-size:13px;color:#aaa}
+  label.inline{display:inline-block;margin-right:16px;color:#ddd}
+  input[type=text],input[type=number],textarea,select{width:100%;box-sizing:border-box;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:6px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}.row>div{flex:1;min-width:130px}
+  button{background:#2d7ff9;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;margin-top:10px}
+  button.del{background:#a33;padding:4px 10px;margin:0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{text-align:left;padding:6px;border-bottom:1px solid #333}
+  .bar{background:#333;border-radius:4px;height:10px;width:120px}
+  .bar>div{background:#2d7ff9;height:10px;border-radius:4px}
+  code{background:#222;padding:2px 6px;border-radius:4px}
+  .muted{color:#888;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>SceneGuard Safe Watch</h1>
+  <p><a href="/player.html" style="color:#7ab8ff">Open the SceneGuard Player (watch with automatic skipping)</a></p>
+
+  <section>
+    <h2>Install in Nuvio</h2>
+    <p>Addon link: <code id="install"></code></p>
+    <p class="muted">On a phone or TV, replace "localhost" with this PC's network address (shown in the server window).</p>
+  </section>
+
+  <section>
+    <h2>Prepare a title in advance</h2>
+    <p class="muted">Pick a movie or episode now. It is scanned in the background, so it starts instantly when you press play.</p>
+    <form id="prep">
+      <div class="row">
+        <div style="flex:2"><label for="imdb">IMDb id or link (tt1234567)</label><input type="text" id="imdb"></div>
+        <div><label for="season">Season (series only)</label><input type="number" id="season" min="0"></div>
+        <div><label for="episode">Episode (empty = whole season)</label><input type="number" id="episode" min="0"></div>
+      </div>
+      <button type="submit">Prepare</button>
+      <span id="prepStatus" class="muted"></span>
+    </form>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <form id="cfg">
+      <label for="upstreamAddons">Your normal addon manifest links (one per line, must end in manifest.json)</label>
+      <textarea id="upstreamAddons" rows="3"></textarea>
+      <div class="row">
+        <div><label for="model">AI model</label><input type="text" id="model"></div>
+        <div><label for="ollamaUrl">Ollama address</label><input type="text" id="ollamaUrl"></div>
+      </div>
+      <div class="row">
+        <div><label for="sampleEverySec">Check a frame every (sec)</label><input type="number" id="sampleEverySec" step="0.5" min="0.5"></div>
+        <div><label for="frameWidth">Frame width (px)</label><input type="number" id="frameWidth" min="128"></div>
+        <div><label for="aiParallel">AI requests at once (1-4)</label><input type="number" id="aiParallel" min="1" max="4"></div>
+        <div><label for="confirmFrames">Confirm with next frame</label><select id="confirmFrames"><option value="1">No (safest)</option><option value="2">Yes (fewer false cuts)</option></select></div>
+      </div>
+      <div class="row">
+        <div><label for="padBeforeSec">Cut extra before (sec)</label><input type="number" id="padBeforeSec" min="0"></div>
+        <div><label for="padAfterSec">Cut extra after (sec)</label><input type="number" id="padAfterSec" min="0"></div>
+        <div><label for="mergeGapSec">Join scenes closer than (sec)</label><input type="number" id="mergeGapSec" min="0"></div>
+        <div><label for="maxPrepareGB">Biggest file to prepare (GB)</label><input type="number" id="maxPrepareGB" min="0.5" step="0.5"></div>
+      </div>
+      <p>
+        <label class="inline"><input type="checkbox" id="nudity"> Nudity</label>
+        <label class="inline"><input type="checkbox" id="sex"> Sexual activity</label>
+        <label class="inline"><input type="checkbox" id="kissing"> Kissing</label>
+      </p>
+      <p>
+        <label class="inline"><input type="checkbox" id="liveMode"> Start playing while it scans (experimental, may jump)</label>
+        <label class="inline"><input type="checkbox" id="prefetchNext"> Prepare the next episode automatically</label><label class="inline"><input type="checkbox" id="autoPrepare"> Start preparing when I open an episode</label><label class="inline"><input type="checkbox" id="verifyFlags"> Double-check every flagged frame</label>
+      </p>
+      <button type="submit">Save settings</button>
+      <span id="status" class="muted"></span>
+    </form>
+  </section>
+
+  <section>
+    <h2>Titles</h2>
+    <table>
+      <thead><tr><th>Title</th><th>State</th><th>Progress</th><th>Cuts</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table>
+    <p class="muted" id="empty">No titles yet.</p>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const NUM = ['sampleEverySec', 'frameWidth', 'aiParallel', 'padBeforeSec', 'padAfterSec', 'mergeGapSec', 'maxPrepareGB'];
+  $('install').textContent = location.origin + '/manifest.json';
+
+  async function loadConfig() {
+    const c = await (await fetch('/api/config')).json();
+    $('upstreamAddons').value = c.upstreamAddons.join('\n');
+    $('model').value = c.model;
+    $('ollamaUrl').value = c.ollamaUrl;
+    NUM.forEach((k) => { $(k).value = c[k]; });
+    $('confirmFrames').value = String(c.confirmFrames);
+    $('liveMode').checked = Boolean(c.liveMode);
+    $('prefetchNext').checked = Boolean(c.prefetchNext);
+    $('autoPrepare').checked = Boolean(c.autoPrepare);
+    $('verifyFlags').checked = Boolean(c.verifyFlags);
+    ['nudity', 'sex', 'kissing'].forEach((k) => { $(k).checked = c.categories[k]; });
+  }
+
+  $('cfg').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      upstreamAddons: $('upstreamAddons').value.split('\n').map((s) => s.trim()).filter(Boolean),
+      model: $('model').value,
+      ollamaUrl: $('ollamaUrl').value,
+      confirmFrames: Number($('confirmFrames').value),
+      liveMode: $('liveMode').checked,
+      prefetchNext: $('prefetchNext').checked,
+      autoPrepare: $('autoPrepare').checked,
+      verifyFlags: $('verifyFlags').checked,
+      categories: { nudity: $('nudity').checked, sex: $('sex').checked, kissing: $('kissing').checked },
+    };
+    NUM.forEach((k) => { body[k] = Number($(k).value); });
+    const r = await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    $('status').textContent = r.ok ? ' Saved.' : ' Could not save.';
+    if (r.ok) await loadConfig();
+  });
+
+  $('prep').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('prepStatus').textContent = ' Looking for a stream...';
+    try {
+      const r = await fetch('/api/prepare', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ imdb: $('imdb').value, season: $('season').value, episode: $('episode').value }),
+      });
+      const d = await r.json().catch(() => ({}));
+      $('prepStatus').textContent = r.ok ? ' ' + (d.message || 'Queued: ' + d.title) : ' ' + (d.error || 'Failed');
+    } catch {
+      $('prepStatus').textContent = ' Could not reach the server.';
+    }
+    refreshJobs();
+  });
+
+  async function refreshJobs() {
+    try {
+      const jobs = await (await fetch('/api/jobs')).json();
+      const tbody = $('jobs');
+      tbody.replaceChildren();
+      $('empty').style.display = jobs.length ? 'none' : 'block';
+      for (const j of jobs) {
+        const tr = document.createElement('tr');
+        const cell = (t) => { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); return td; };
+        cell(j.title || j.hash);
+        const eta = j.state === 'scanning' && j.etaSec > 0 ? ' (~' + Math.max(1, Math.round(j.etaSec / 60)) + ' min left)' : '';
+        cell(j.state + eta + (j.error ? ' - ' + j.error : '') + (j.unchecked ? ' - ' + j.unchecked + 's could not be checked' : ''));
+        const pTd = document.createElement('td');
+        const bar = document.createElement('div'); bar.className = 'bar';
+        const fill = document.createElement('div'); fill.style.width = Math.round(j.progress || 0) + '%';
+        bar.appendChild(fill); pTd.appendChild(bar); tr.appendChild(pTd);
+        cell((j.ranges || []).map((r) => fmt(r.start) + '-' + fmt(r.end)).join(', ') || '0');
+        const dTd = document.createElement('td');
+        const rb = document.createElement('button'); rb.textContent = 'Rescan'; rb.style.marginRight = '6px';
+        rb.onclick = async () => { await fetch('/api/jobs/' + j.hash + '/rescan', { method: 'POST' }); refreshJobs(); };
+        const btn = document.createElement('button'); btn.className = 'del'; btn.textContent = 'Delete';
+        btn.onclick = async () => { await fetch('/api/jobs/' + j.hash, { method: 'DELETE' }); refreshJobs(); };
+        dTd.appendChild(rb); dTd.appendChild(btn); tr.appendChild(dTd);
+        tbody.appendChild(tr);
+      }
+    } catch { /* server restarting */ }
+  }
+
+  loadConfig();
+  refreshJobs();
+  setInterval(refreshJobs, 3000);
+</script>
+</body>
+</html>

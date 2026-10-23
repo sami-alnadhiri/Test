@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SceneGuard Player</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+  main{max-width:900px;margin:0 auto;padding:16px}
+  h1{font-size:22px} h2{font-size:16px;margin:0 0 8px}
+  section{background:#1b1b1b;border-radius:8px;padding:12px 16px;margin-bottom:16px}
+  label{display:block;margin:8px 0 2px;font-size:13px;color:#aaa}
+  input[type=text],input[type=number]{width:100%;box-sizing:border-box;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:6px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}.row>div{flex:1;min-width:120px}
+  button{background:#2d7ff9;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;margin-top:10px}
+  button.stop{background:#a33}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{text-align:left;padding:6px;border-bottom:1px solid #333}
+  .muted{color:#888;font-size:13px} .warn{color:#e8b04a}
+  a{color:#7ab8ff}
+</style>
+</head>
+<body>
+<main>
+  <h1>SceneGuard Player</h1>
+  <p class="muted"><a href="/">Back to the dashboard</a></p>
+
+  <section>
+    <h2>Play with automatic skipping</h2>
+    <form id="play">
+      <label for="imdb">IMDb link or id (movie or series)</label>
+      <input type="text" id="imdb" placeholder="https://www.imdb.com/title/tt1234567/">
+      <div class="row">
+        <div><label for="season">Season (series only)</label><input type="number" id="season" min="0"></div>
+        <div><label for="episode">Episode (series only)</label><input type="number" id="episode" min="0"></div>
+      </div>
+      <label for="url">Or paste a video link or a file path instead</label>
+      <input type="text" id="url" placeholder="C:\Videos\movie.mkv or https://...">
+      <button type="submit">Play with SceneGuard</button>
+      <span id="msg" class="muted"></span>
+    </form>
+  </section>
+
+  <section>
+    <h2>Now playing</h2>
+    <div id="now" class="muted">Nothing is playing.</div>
+    <div id="cuts" class="muted"></div>
+    <button id="stop" class="stop" style="display:none">Stop</button>
+  </section>
+
+  <section>
+    <h2>Recent titles</h2>
+    <table>
+      <thead><tr><th>Title</th><th>Scanned</th><th>Cuts</th><th></th></tr></thead>
+      <tbody id="scans"></tbody>
+    </table>
+    <button id="reload">Refresh list</button>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const d = await r.json().catch(() => ({}));
+    return { ok: r.ok, d };
+  }
+
+  async function start(body) {
+    $('msg').textContent = ' Starting... this can take several seconds.';
+    try {
+      const { ok, d } = await post('/api/play', body);
+      $('msg').textContent = ok ? ' The player opened.' : ' ' + (d.error || 'Could not start.');
+    } catch {
+      $('msg').textContent = ' Could not reach the server.';
+    }
+    refresh();
+  }
+
+  $('play').addEventListener('submit', (e) => {
+    e.preventDefault();
+    start({ url: $('url').value, imdb: $('imdb').value, season: $('season').value, episode: $('episode').value });
+  });
+  $('stop').addEventListener('click', async () => { await post('/api/session/stop'); refresh(); });
+  $('reload').addEventListener('click', () => loadScans());
+
+  async function refresh() {
+    try {
+      const s = await (await fetch('/api/session')).json();
+      if (!s.active) {
+        $('now').textContent = 'Nothing is playing.';
+        $('cuts').textContent = '';
+        $('stop').style.display = 'none';
+        return;
+      }
+      $('stop').style.display = 'inline-block';
+      const lines = [
+        s.title || 'Video',
+        'Status: ' + s.status + (s.holding ? ' (waiting for the scan to get ahead)' : ''),
+        'Position ' + fmt(s.position) + ' of ' + fmt(s.duration) + ' | scanned ahead ' + s.scannedAhead + ' s | skipped ' + s.skips + ' time(s)',
+        'Nudity detection: ' + (s.engine === 'nudenet' ? 'NudeNet' : 'the AI model') + (s.engineNote ? ' - ' + s.engineNote : ''),
+      ];
+      if (s.unchecked) lines.push(s.unchecked + ' s could not be checked (not cut).');
+      if (s.error) lines.push('Error: ' + s.error);
+      $('now').textContent = lines.join('\n');
+      $('now').style.whiteSpace = 'pre-line';
+      $('cuts').textContent = 'Cuts found so far: ' + (s.ranges.length ? s.ranges.map((r) => fmt(r.start) + '-' + fmt(r.end)).join(', ') : 'none');
+    } catch { /* server restarting */ }
+  }
+
+  async function loadScans() {
+    try {
+      const rows = await (await fetch('/api/scans')).json();
+      const tbody = $('scans');
+      tbody.replaceChildren();
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        const cell = (t) => { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); return td; };
+        cell(r.title);
+        cell(r.duration ? Math.round((100 * r.scannedSec) / r.duration) + '%' : '-');
+        cell(String(r.cuts));
+        const td = document.createElement('td');
+        const b = document.createElement('button');
+        b.textContent = 'Watch';
+        b.onclick = () => start({ hash: r.hash });
+        td.appendChild(b);
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    } catch { /* ignore */ }
+  }
+
+  refresh();
+  loadScans();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>
