@@ -97,11 +97,12 @@
       $('stop').style.display = 'inline-block';
       const lines = [
         s.title || 'Video',
-        'Status: ' + s.status + (s.holding ? ' (waiting for the scan to get ahead)' : ''),
+        'Status: ' + s.status + (s.holding ? ' (refilling the safe buffer)' : ''),
         'Position ' + fmt(s.position) + ' of ' + fmt(s.duration) + ' | scanned ahead ' + s.scannedAhead + ' s | skipped ' + s.skips + ' time(s)',
-        'Nudity detection: ' + (s.engine === 'nudenet' ? 'NudeNet' : 'the AI model') + (s.engineNote ? ' - ' + s.engineNote : ''),
+        'Nudity detection: ' + (s.engine === 'nudenet' ? 'NudeNet + the AI model' : 'the AI model') + (s.engineNote ? ' - ' + s.engineNote : ''),
       ];
-      if (s.unchecked) lines.push(s.unchecked + ' s could not be checked (not cut).');
+      if (s.verifyOpen) lines.push('Second check paused (' + s.verifyNote + '); only flags backed by NudeNet or the description are used.');
+      if (s.unchecked) lines.push(s.unchecked + ' s could not be checked, so those moments are skipped.');
       if (s.error) lines.push('Error: ' + s.error);
       $('now').textContent = lines.join('\n');
       $('now').style.whiteSpace = 'pre-line';

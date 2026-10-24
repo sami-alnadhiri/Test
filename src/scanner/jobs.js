@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
-import { probeDuration, extractBatch } from './frames.js';
-import { classifyAndVerify, checkModel, PROMPT_VERSION } from './vision.js';
+import { probeDuration, extractBatch, fillMissingFrames } from './frames.js';
+import { classifyWithDetail, checkModel, PROMPT_VERSION } from './vision.js';
 import { buildRanges } from './timeline.js';
 import {
   startPackaging, stopPackaging, readSegments, hlsDir, pruneTitles,
@@ -11,7 +11,7 @@ import {
 const FIRST_BATCH_SEC = 30;
 const BATCH_SEC = 60;
 const IDLE_LIMIT = 600;
-const KINDS = ['nudity', 'sex', 'kissing'];
+const KINDS = ['nudity', 'sex', 'kissing', 'toilet'];
 
 const aborted = new Set();
 const preempted = new Set();
@@ -33,6 +33,23 @@ async function readJson(file) {
 
 const flaggedKinds = (v) => KINDS.filter((k) => config.categories[k] && v[k]);
 
+async function saveMeta(cache, job, duration, scannedUntil, ranges) {
+  try {
+    await fs.writeFile(path.join(cache.dir(job.hash), 'meta.json'), JSON.stringify({
+      hash: job.hash,
+      title: job.title || '',
+      sourceUrl: job.sourceUrl || '',
+      duration: Math.round(duration),
+      scannedSec: Math.round(scannedUntil),
+      ranges: ranges || [],
+      updatedAt: Date.now(),
+      pipeline: 'job',
+    }));
+  } catch {
+    /* only feeds the player's recent list */
+  }
+}
+
 async function saveFlag(cache, hash, t, kinds, buf) {
   try {
     const dir = path.join(cache.dir(hash), 'flags');
@@ -44,14 +61,19 @@ async function saveFlag(cache, hash, t, kinds, buf) {
   }
 }
 
-async function scanBatch(cache, hash, batch, t0, sample, parallel) {
+async function scanBatch(cache, hash, batch, t0, sample, parallel, span) {
   const { frames, cleanup } = await extractBatch(
     hlsDir(cache, hash),
     batch.map((s) => s.uri),
     { sampleEverySec: sample, frameWidth: config.frameWidth },
   );
+  if (!frames.length) {
+    await cleanup();
+    throw new Error('could not read the video');
+  }
   const part = [];
   try {
+    let fails = 0;
     for (let i = 0; i < frames.length; i += parallel) {
       if (aborted.has(hash)) return null;
       const group = frames.slice(i, i + parallel);
@@ -59,24 +81,33 @@ async function scanBatch(cache, hash, batch, t0, sample, parallel) {
         group.map(async (fr) => {
           const t = r1(t0 + fr.i * sample);
           const buf = await fs.readFile(fr.path);
-          const v = await classifyAndVerify(buf, { t });
+          const cropBuf = fr.cropPath ? await fs.readFile(fr.cropPath) : null;
+          const v = await classifyWithDetail(buf, cropBuf, { t });
           if (v.failed) return { t, f: true };
-          const rec = { t, n: v.nudity, s: v.sex, k: v.kissing, c: v.confidence };
+          const rec = { t, n: v.nudity, s: v.sex, k: v.kissing, o: v.toilet, c: v.confidence };
           const kinds = flaggedKinds(v);
           if (kinds.length) {
             rec.d = String(v.description || '').slice(0, 80);
-            await saveFlag(cache, hash, t, kinds, buf);
+            if (v.detail) rec.dc = 1;
+            await saveFlag(cache, hash, t, kinds, v.detail && cropBuf ? cropBuf : buf);
           }
           if (v.rejected && v.rejected.length) rec.x = v.rejected.join('+');
           return rec;
         }),
       );
+      for (const rec of res) {
+        if (rec.f) fails += 1;
+        else fails = 0;
+      }
+      if (fails >= Math.max(4, parallel * 2)) {
+        throw new Error('The AI is not answering. The scan stopped instead of playing unchecked video.');
+      }
       part.push(...res);
     }
   } finally {
     await cleanup();
   }
-  return part;
+  return fillMissingFrames(part, t0, span, sample);
 }
 
 export async function scanJob(cache, hash) {
@@ -106,14 +137,17 @@ export async function scanJob(cache, hash) {
     }
     const startDone = Math.min(scan.nextStart, duration);
     const startedAt = Date.now();
+    const startRanges = buildRanges(scan.results, config, duration);
     await cache.updateJob(hash, {
       duration,
       scannedUntil: startDone,
-      ranges: buildRanges(scan.results, config, duration),
+      ranges: startRanges,
       progress: Math.min(99, Math.round((startDone / duration) * 100)),
     });
+    await saveMeta(cache, job, duration, startDone, startRanges);
 
     let idle = 0;
+    let badParts = 0;
     for (;;) {
       if (aborted.has(hash)) return void (await park());
       if (!cache.getJob(hash)) return;
@@ -138,12 +172,14 @@ export async function scanJob(cache, hash) {
       const t0 = batch[0].start;
       let part;
       try {
-        part = await scanBatch(cache, hash, batch, t0, sample, parallel);
+        part = await scanBatch(cache, hash, batch, t0, sample, parallel, sum);
+        badParts = 0;
       } catch (e) {
-        if (/not found/i.test(e.message)) throw e;
+        if (/AI is not answering|not found/i.test(e.message)) throw e;
+        badParts += 1;
+        if (badParts >= 3) throw new Error('The video could not be read. Check that the source still plays, then press Rescan.');
         console.warn(`[scan ${hash}] could not read the video at ${Math.round(t0)}s (${e.message}); this part is unchecked`);
-        part = [];
-        for (let t = t0; t < t0 + sum; t += sample) part.push({ t: r1(t), f: true });
+        part = fillMissingFrames([], t0, sum, sample);
       }
       if (part === null || aborted.has(hash)) return void (await park());
       if (!cache.getJob(hash)) return;
@@ -155,13 +191,15 @@ export async function scanJob(cache, hash) {
       const elapsed = (Date.now() - startedAt) / 1000;
       const gained = done - startDone;
       const etaSec = gained > 20 && elapsed > 5 ? Math.round(((duration - done) * elapsed) / gained) : 0;
+      const ranges = buildRanges(scan.results, config, duration);
       await cache.updateJob(hash, {
         progress: Math.min(99, Math.round((done / duration) * 100)),
         scannedUntil: done,
-        ranges: buildRanges(scan.results, config, duration),
+        ranges,
         unchecked: Math.round(scan.results.filter((x) => x.f).length * sample),
         etaSec,
       });
+      await saveMeta(cache, job, duration, done, ranges);
     }
 
     if (aborted.has(hash)) return void (await park());
@@ -176,6 +214,7 @@ export async function scanJob(cache, hash) {
     if (!cache.getJob(hash)) return;
     await pruneTitles(cache, hash);
     await cache.updateJob(hash, { state: 'ready', progress: 100 });
+    await saveMeta(cache, job, duration, duration, ranges);
   } catch (err) {
     stopPackaging(hash);
     if (aborted.has(hash)) {
@@ -200,12 +239,13 @@ const queue = [];
 const queued = new Set();
 let running = false;
 let current = null;
+let paused = false;
 
 async function pump() {
-  if (running) return;
+  if (running || paused) return;
   running = true;
   try {
-    while (queue.length) {
+    while (queue.length && !paused) {
       const item = queue.shift();
       current = item;
       try {
@@ -223,7 +263,24 @@ async function pump() {
     }
   } finally {
     running = false;
+    if (!paused && queue.length) setImmediate(pump);
   }
+}
+
+// The player needs the whole GPU while it is open. Background scans stop at a
+// batch boundary and keep their progress; packaging/downloading continues.
+export function pauseScanning() {
+  paused = true;
+  if (current) {
+    preempted.add(current.hash);
+    aborted.add(current.hash);
+  }
+}
+
+export function resumeScanning() {
+  if (!paused) return;
+  paused = false;
+  setImmediate(pump);
 }
 
 export function enqueue(cache, hash, opts = {}) {

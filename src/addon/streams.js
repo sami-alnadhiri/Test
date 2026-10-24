@@ -39,8 +39,11 @@ export async function wrapStreams(upstream, { cache, base, id, bestUrl = null })
     ? [...usable.filter((s) => s.url === bestUrl), ...usable.filter((s) => s.url !== bestUrl)]
     : usable;
   const out = [];
+  const seen = new Set();
   for (const s of ordered) {
     if (out.length >= 15) break;
+    if (seen.has(s.url)) continue;
+    seen.add(s.url);
     const hash = hashUrl(s.url);
     const orig = clean(s.name, 40) || 'Stream';
     const detail = clean(s.title || s.description);

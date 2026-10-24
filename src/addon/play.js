@@ -71,7 +71,11 @@ export function registerPlay(app, cache, { onNewJob, known, stateLabel }) {
     if (!isValidHash(hash) || !/^seg_\d{5,6}\.ts$/.test(file)) return res.status(400).end();
     res.sendFile(
       path.join(hlsDir(cache, hash), file),
-      { dotfiles: 'allow', headers: { 'Content-Type': 'video/mp2t', 'Cache-Control': 'public, max-age=86400' } },
+      {
+        dotfiles: 'allow',
+        // A rescan rebuilds seg_00000.ts with different content, so a cached copy would break playback.
+        headers: { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store' },
+      },
       (err) => {
         if (err && !res.headersSent) res.status(404).end();
       },

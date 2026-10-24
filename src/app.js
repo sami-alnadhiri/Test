@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, saveConfig } from './config.js';
@@ -42,10 +43,27 @@ function sameOrigin(req) {
   }
 }
 
-function localOnly(req, res, next) {
+// A browser cannot fake an IP literal Host header, so DNS rebinding cannot reach these routes.
+function trustedHost(req) {
+  const host = String(req.get('host') || '').trim().toLowerCase();
+  if (!host) return false;
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
+  const name = bracketed ? bracketed[1] : host.replace(/:\d+$/, '');
+  return name === 'localhost' || net.isIP(name) !== 0;
+}
+
+function fromThisMachine(req) {
   const a = req.socket.remoteAddress || '';
-  const local = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-  if (local && sameOrigin(req)) return next();
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+}
+
+function controlOnly(req, res, next) {
+  if (sameOrigin(req) && trustedHost(req)) return next();
+  return res.status(403).json({ error: 'This control only works from this PC or your own network.' });
+}
+
+function localOnly(req, res, next) {
+  if (fromThisMachine(req) && sameOrigin(req) && trustedHost(req)) return next();
   return res.status(403).json({ error: 'This control only works from the PC that runs SceneGuard.' });
 }
 
@@ -77,6 +95,7 @@ export function createApp({ cache, onNewJob, onPrepare }) {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '100kb' }));
+  app.use('/api', controlOnly);
 
   registerManifest(app);
   registerStreams(app, cache, { onNewJob, onPrepare });

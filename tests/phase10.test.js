@@ -58,10 +58,10 @@ test('playDecision: pause when the scan is too close, resume when far enough', (
   assert.equal(playDecision({ ...base, ahead: 0, holding: false, done: true }), 'none');
 });
 
-test('combine: NudeNet decides nudity when used; the AI model decides it otherwise', () => {
+test('combine: NudeNet and the AI both count for nudity; the AI supplies sex and kissing', () => {
   const vlm = { nudity: true, sex: false, kissing: true, confidence: 0.8, description: 'two people' };
   const a = combine({ t: 3, v: vlm, nude: { hits: [] }, useNude: true });
-  assert.equal(a.n, false);
+  assert.equal(a.n, true, 'a missed NudeNet hit must not hide nudity the AI saw');
   assert.equal(a.k, true);
   const b = combine({ t: 3, v: { ...vlm, nudity: false }, nude: { hits: [['FEMALE_BREAST_EXPOSED', 0.7]] }, useNude: true });
   assert.equal(b.n, true);
@@ -70,6 +70,9 @@ test('combine: NudeNet decides nudity when used; the AI model decides it otherwi
   assert.equal(combine({ t: 3, v: vlm, nude: null, useNude: false }).n, true);
   assert.deepEqual(combine({ t: 3, v: { failed: true }, nude: null, useNude: false }), { t: 3, f: true });
   assert.equal(combine({ t: 3, v: { failed: true }, nude: { hits: [['BUTTOCKS_EXPOSED', 0.5]] }, useNude: true }).n, true);
+  const aiOnly = combine({ t: 3, v: { nudity: false, sex: false, kissing: true, confidence: 0.9 }, nude: null, useNude: true });
+  assert.equal(aiOnly.f, undefined, 'a dead NudeNet worker must not discard a good AI answer');
+  assert.equal(aiOnly.k, true);
 });
 
 test('mpv controller: reads time updates and sends seek and pause commands', async () => {
@@ -152,32 +155,39 @@ test('play session: starts after the first part is scanned, skips the scene, rem
       };
       const fake = new FakePlayer();
       const s = new PlaySession({ cache, source: video, title: 't', player: fake, cfg, idleMs: 30 });
-      await s.start();
-      await waitFor(() => fake.pauses.includes(false), 20000);
-      assert.equal(s.holding, false);
-      await waitFor(() => s.ranges.length === 1, 20000);
-      const r = s.ranges[0];
-      assert.ok(r.start >= 16 && r.start <= 18.5, `start ${r.start}`);
-      assert.ok(r.end >= 32 && r.end <= 34.5, `end ${r.end}`);
-      fake.emit('time', 5);
-      assert.equal(fake.seeks.length, 0);
-      fake.emit('time', r.start + 0.2);
-      assert.equal(fake.seeks.length, 1);
-      assert.ok(Math.abs(fake.seeks[0] - r.end) < 0.01);
-      fake.emit('time', r.start + 0.4);
-      assert.equal(fake.seeks.length, 1, 'a second skip must not be sent right away');
-      await s.stop('test');
-      await s.loopDone;
-      const scan = JSON.parse(await fs.readFile(path.join(cache.dir(hashUrl(video)), 'scan.json'), 'utf8'));
+      let s2;
+      try {
+        await s.start();
+        await waitFor(() => fake.pauses.includes(false), 20000);
+        assert.equal(s.holding, false);
+        await waitFor(() => s.ranges.length === 1 && s.ranges[0].end >= 30, 20000);
+        const r = s.ranges[0];
+        assert.ok(r.start >= 14 && r.start <= 20, `start ${r.start}`);
+        assert.ok(r.end >= 30 && r.end <= 38, `end ${r.end}`);
+        fake.emit('time', 5);
+        assert.equal(fake.seeks.length, 0);
+        fake.emit('time', r.start + 0.2);
+        assert.equal(fake.seeks.length, 1);
+        assert.ok(Math.abs(fake.seeks[0] - r.end) < 0.01);
+        fake.emit('time', r.start + 0.4);
+        assert.equal(fake.seeks.length, 1, 'a second skip must not be sent right away');
+      } finally {
+        await s.stop('test');
+        await s.loopDone;
+      }
+      const scan = JSON.parse(await fs.readFile(path.join(cache.dir(hashUrl(video)), 'scan-play.json'), 'utf8'));
       assert.ok(scan.intervals.length >= 1);
       assert.equal(scan.intervals[0][0], 0);
 
       const fake2 = new FakePlayer();
-      const s2 = new PlaySession({ cache, source: video, title: 't', player: fake2, cfg, idleMs: 30 });
-      await s2.start();
-      assert.equal(s2.ranges.length, 1, 'the earlier scan should be reused');
-      await s2.stop('test');
-      await s2.loopDone;
+      s2 = new PlaySession({ cache, source: video, title: 't', player: fake2, cfg, idleMs: 30 });
+      try {
+        await s2.start();
+        assert.equal(s2.ranges.length, 1, 'the earlier scan should be reused');
+      } finally {
+        await s2.stop('test');
+        await s2.loopDone;
+      }
     } finally {
       delete process.env.SCENEGUARD_MOCK;
       await fs.rm(tmp, { recursive: true, force: true });

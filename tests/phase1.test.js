@@ -65,7 +65,7 @@ describe('Phase 1', () => {
     assert.equal(c.port, 7000);
     assert.equal(c.sampleEverySec, 4);
     assert.deepEqual(c.upstreamAddons, ['http://a.b/manifest.json']);
-    assert.deepEqual(c.categories, { nudity: true, sex: true, kissing: true });
+    assert.deepEqual(c.categories, { nudity: true, sex: true, kissing: true, toilet: true });
     assert.equal(c.model, 'qwen2.5vl:3b');
   });
 

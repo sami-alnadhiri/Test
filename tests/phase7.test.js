@@ -35,10 +35,10 @@ test('buildTitleId accepts ids and links, movie or episode', () => {
 
 test('config: new settings have safe defaults and limits', () => {
   const c = sanitize({});
-  assert.equal(c.aiParallel, 2);
+  assert.equal(c.aiParallel, 4);
   assert.equal(c.liveMode, false);
   assert.equal(c.prefetchNext, true);
   assert.equal(c.frameWidth, 384);
-  assert.equal(sanitize({ aiParallel: 9 }).aiParallel, 2);
+  assert.equal(sanitize({ aiParallel: 9 }).aiParallel, 4);
   assert.equal(sanitize({ liveMode: true }).liveMode, true);
 });

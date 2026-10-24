@@ -34,7 +34,7 @@ test('config: safer defaults', () => {
   assert.equal(c.liveMode, false);
   assert.equal(c.autoPrepare, true);
   assert.equal(c.verifyFlags, true);
-  assert.equal(c.cutUnchecked, false);
+  assert.equal(c.cutUnchecked, true);
   assert.ok(PROMPT_VERSION >= 5);
 });
 

@@ -55,8 +55,10 @@
       <textarea id="upstreamAddons" rows="3"></textarea>
       <div class="row">
         <div><label for="model">AI model</label><input type="text" id="model"></div>
+        <div><label for="verifyModel">Second-check model</label><input type="text" id="verifyModel"></div>
         <div><label for="ollamaUrl">Ollama address</label><input type="text" id="ollamaUrl"></div>
       </div>
+      <p class="muted">The second-check model looks at every flagged frame before it is cut. A larger vision model stops normal scenes (a shirtless man, a dark room, a title card) from being removed by mistake.</p>
       <div class="row">
         <div><label for="sampleEverySec">Check a frame every (sec)</label><input type="number" id="sampleEverySec" step="0.5" min="0.5"></div>
         <div><label for="frameWidth">Frame width (px)</label><input type="number" id="frameWidth" min="128"></div>
@@ -66,17 +68,18 @@
       <div class="row">
         <div><label for="padBeforeSec">Cut extra before (sec)</label><input type="number" id="padBeforeSec" min="0"></div>
         <div><label for="padAfterSec">Cut extra after (sec)</label><input type="number" id="padAfterSec" min="0"></div>
-        <div><label for="mergeGapSec">Join scenes closer than (sec)</label><input type="number" id="mergeGapSec" min="0"></div>
+        <div><label for="mergeGapSec">Join scenes and short gaps closer than (sec)</label><input type="number" id="mergeGapSec" min="0"></div>
         <div><label for="maxPrepareGB">Biggest file to prepare (GB)</label><input type="number" id="maxPrepareGB" min="0.5" step="0.5"></div>
       </div>
       <p>
         <label class="inline"><input type="checkbox" id="nudity"> Nudity</label>
         <label class="inline"><input type="checkbox" id="sex"> Sexual activity</label>
         <label class="inline"><input type="checkbox" id="kissing"> Kissing</label>
+        <label class="inline"><input type="checkbox" id="toilet"> Toilet / relieving</label>
       </p>
       <p>
         <label class="inline"><input type="checkbox" id="liveMode"> Start playing while it scans (experimental, may jump)</label>
-        <label class="inline"><input type="checkbox" id="prefetchNext"> Prepare the next episode automatically</label><label class="inline"><input type="checkbox" id="autoPrepare"> Start preparing when I open an episode</label><label class="inline"><input type="checkbox" id="verifyFlags"> Double-check every flagged frame</label>
+        <label class="inline"><input type="checkbox" id="prefetchNext"> Prepare the next episode automatically</label><label class="inline"><input type="checkbox" id="autoPrepare"> Start preparing when I open an episode</label><label class="inline"><input type="checkbox" id="verifyFlags"> Double-check every flagged frame</label><label class="inline"><input type="checkbox" id="cutUnchecked"> Skip moments the AI could not check</label>
       </p>
       <button type="submit">Save settings</button>
       <span id="status" class="muted"></span>
@@ -102,6 +105,7 @@
     const c = await (await fetch('/api/config')).json();
     $('upstreamAddons').value = c.upstreamAddons.join('\n');
     $('model').value = c.model;
+    $('verifyModel').value = c.verifyModel;
     $('ollamaUrl').value = c.ollamaUrl;
     NUM.forEach((k) => { $(k).value = c[k]; });
     $('confirmFrames').value = String(c.confirmFrames);
@@ -109,7 +113,8 @@
     $('prefetchNext').checked = Boolean(c.prefetchNext);
     $('autoPrepare').checked = Boolean(c.autoPrepare);
     $('verifyFlags').checked = Boolean(c.verifyFlags);
-    ['nudity', 'sex', 'kissing'].forEach((k) => { $(k).checked = c.categories[k]; });
+    $('cutUnchecked').checked = Boolean(c.cutUnchecked);
+    ['nudity', 'sex', 'kissing', 'toilet'].forEach((k) => { $(k).checked = c.categories[k]; });
   }
 
   $('cfg').addEventListener('submit', async (e) => {
@@ -117,13 +122,18 @@
     const body = {
       upstreamAddons: $('upstreamAddons').value.split('\n').map((s) => s.trim()).filter(Boolean),
       model: $('model').value,
+      verifyModel: $('verifyModel').value,
       ollamaUrl: $('ollamaUrl').value,
       confirmFrames: Number($('confirmFrames').value),
       liveMode: $('liveMode').checked,
       prefetchNext: $('prefetchNext').checked,
       autoPrepare: $('autoPrepare').checked,
       verifyFlags: $('verifyFlags').checked,
-      categories: { nudity: $('nudity').checked, sex: $('sex').checked, kissing: $('kissing').checked },
+      cutUnchecked: $('cutUnchecked').checked,
+      categories: {
+        nudity: $('nudity').checked, sex: $('sex').checked,
+        kissing: $('kissing').checked, toilet: $('toilet').checked,
+      },
     };
     NUM.forEach((k) => { body[k] = Number($(k).value); });
     const r = await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

@@ -12,7 +12,7 @@ import { scanJob } from '../src/scanner/jobs.js';
 
 const base = {
   sampleEverySec: 3, padBeforeSec: 4, padAfterSec: 3, mergeGapSec: 9, minConfidence: 0.5,
-  categories: { nudity: true, sex: true, kissing: true },
+  cutUnchecked: false, categories: { nudity: true, sex: true, kissing: true },
 };
 const k = (t, extra = {}) => ({ t, k: true, c: 0.9, ...extra });
 
@@ -24,6 +24,13 @@ test('timeline: close scenes merge, far scenes stay separate', () => {
   assert.equal(buildRanges([k(10), k(20)], base, 60).length, 1);
   assert.deepEqual(buildRanges([k(10), k(40)], base, 60), [
     { start: 6, end: 16 }, { start: 36, end: 46 },
+  ]);
+});
+
+test('timeline: a short clean gap between two skips is merged after padding', () => {
+  assert.deepEqual(buildRanges([k(20), k(36)], base, 60), [{ start: 16, end: 42 }]);
+  assert.deepEqual(buildRanges([k(20), k(50)], base, 60), [
+    { start: 16, end: 26 }, { start: 46, end: 56 },
   ]);
 });
 
@@ -46,7 +53,7 @@ test('timeline: disabled categories and low confidence are ignored', () => {
 test('vision: parses clean, fenced and string replies', () => {
   assert.deepEqual(
     parseVisionReply('{"nudity":false,"sex":false,"kissing":true,"confidence":0.8}'),
-    { nudity: false, sex: false, kissing: true, confidence: 0.8 },
+    { nudity: false, sex: false, kissing: true, toilet: false, confidence: 0.8 },
   );
   const fenced = parseVisionReply('```json\n{"nudity":"true","sex":false,"kissing":false}\n```');
   assert.equal(fenced.nudity, true);

@@ -12,7 +12,7 @@ const readJson = (p) => {
     return null;
   }
 };
-const NAMES = { n: 'nudity', s: 'sex', k: 'kissing' };
+const NAMES = { n: 'nudity', s: 'sex', k: 'kissing', o: 'toilet' };
 const kindsOf = (r) => Object.keys(NAMES).filter((k) => r[k]).map((k) => NAMES[k]);
 
 const hashes = fs.existsSync(dataDir) ? fs.readdirSync(dataDir) : [];
